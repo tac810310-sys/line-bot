@@ -14,6 +14,18 @@ load_dotenv()
 app = FastAPI()
 
 APPS_SCRIPT_URL = os.getenv("APPS_SCRIPT_URL", "")
+APPS_SCRIPT_SECRET = os.getenv("APPS_SCRIPT_SECRET", "")
+
+LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "")
+LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
+
+LINE_REPLY_API = "https://api.line.me/v2/bot/message/reply"
+
+
+@app.get("/")
+async def health_check():
+    return {"status": "ok"}
+
 
 @app.get("/debug/apps-script")
 def debug_apps_script():
@@ -33,10 +45,42 @@ def debug_apps_script():
             "message": str(e)
         }
 
-LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "")
-LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
 
-LINE_REPLY_API = "https://api.line.me/v2/bot/message/reply"
+@app.get("/debug/check-bind")
+def debug_check_bind(line_user_id: str):
+    if not APPS_SCRIPT_URL:
+        return {"status": "error", "message": "APPS_SCRIPT_URL not set"}
+
+    if not APPS_SCRIPT_SECRET:
+        return {"status": "error", "message": "APPS_SCRIPT_SECRET not set"}
+
+    try:
+        r = requests.get(
+            APPS_SCRIPT_URL,
+            params={
+                "action": "check_bind",
+                "secret": APPS_SCRIPT_SECRET,
+                "line_user_id": line_user_id
+            },
+            timeout=20
+        )
+
+        try:
+            response_data = r.json()
+        except Exception:
+            response_data = r.text
+
+        return {
+            "status": "ok",
+            "apps_script_status_code": r.status_code,
+            "apps_script_response": response_data
+        }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
 
 
 def verify_signature(body: bytes, x_line_signature: str) -> bool:
@@ -70,11 +114,6 @@ def reply_message(reply_token: str, text: str):
 
     response = requests.post(LINE_REPLY_API, headers=headers, json=payload, timeout=10)
     print("Reply status:", response.status_code, response.text)
-
-
-@app.get("/")
-async def health_check():
-    return {"status": "ok"}
 
 
 @app.post("/webhook")
