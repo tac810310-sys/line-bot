@@ -48,8 +48,7 @@ def debug_apps_script():
 
 @app.get("/debug/check-bind")
 def debug_check_bind(line_user_id: str):
-    result = check_bind(line_user_id)
-    return result
+    return check_bind(line_user_id)
 
 
 def check_bind(line_user_id: str):
@@ -66,6 +65,44 @@ def check_bind(line_user_id: str):
                 "action": "check_bind",
                 "secret": APPS_SCRIPT_SECRET,
                 "line_user_id": line_user_id
+            },
+            timeout=20
+        )
+
+        try:
+            response_data = r.json()
+        except Exception:
+            response_data = {"status": "error", "message": r.text}
+
+        return {
+            "status": "ok",
+            "apps_script_status_code": r.status_code,
+            "apps_script_response": response_data
+        }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
+
+def bind_employee(line_user_id: str, employee_id: str, employee_name: str):
+    if not APPS_SCRIPT_URL:
+        return {"status": "error", "message": "APPS_SCRIPT_URL not set"}
+
+    if not APPS_SCRIPT_SECRET:
+        return {"status": "error", "message": "APPS_SCRIPT_SECRET not set"}
+
+    try:
+        r = requests.get(
+            APPS_SCRIPT_URL,
+            params={
+                "action": "bind_employee",
+                "secret": APPS_SCRIPT_SECRET,
+                "line_user_id": line_user_id,
+                "employee_id": employee_id,
+                "employee_name": employee_name
             },
             timeout=20
         )
@@ -147,28 +184,62 @@ async def webhook(request: Request, x_line_signature: str = Header(default="")):
                     display_name = bind_data.get("display_name", "同仁")
                     reply_message(reply_token, f"{display_name}您好，您已完成綁定。")
                 else:
-                    reply_message(reply_token, "您好，您尚未綁定員工身份。請輸入：綁定 員工編號 姓名")
+                    reply_message(reply_token, "您尚未綁定員工身份。\n請輸入：綁定 員工編號 姓名")
 
         elif event_type == "message":
             message = event.get("message", {})
             if message.get("type") == "text":
                 reply_token = event.get("replyToken")
-                user_text = message.get("text", "")
+                user_text = message.get("text", "").strip()
 
-                if reply_token:
-                    bind_result = check_bind(line_user_id)
+                if not reply_token:
+                    continue
+
+                if user_text.startswith("綁定"):
+                    parts = user_text.split(maxsplit=2)
+
+                    if len(parts) < 3:
+                        reply_message(reply_token, "綁定格式錯誤。\n請輸入：綁定 員工編號 姓名")
+                        continue
+
+                    employee_id = parts[1].strip()
+                    employee_name = parts[2].strip()
+
+                    bind_result = bind_employee(line_user_id, employee_id, employee_name)
                     bind_data = bind_result.get("apps_script_response", {})
 
-                    if bind_data.get("status") == "found":
-                        display_name = bind_data.get("display_name", "同仁")
-                        reply_message(
-                            reply_token,
-                            f"{display_name}您好，您目前已綁定成功。\n您剛剛說的是：{user_text}"
-                        )
+                    bind_status = bind_data.get("status")
+
+                    if bind_status == "success":
+                        display_name = bind_data.get("display_name", employee_name)
+                        reply_message(reply_token, f"{display_name}您好，已完成綁定。")
+                    elif bind_status == "already_bound_same_user":
+                        display_name = bind_data.get("display_name", employee_name)
+                        reply_message(reply_token, f"{display_name}您好，您已經完成綁定。")
+                    elif bind_status == "already_bound_to_other":
+                        reply_message(reply_token, "此員工資料已綁定其他 LINE 帳號，請聯絡管理員。")
+                    elif bind_status == "inactive":
+                        reply_message(reply_token, "此員工目前非在職狀態，無法綁定。")
+                    elif bind_status == "not_found":
+                        reply_message(reply_token, "員工編號或姓名不符，請重新確認。")
                     else:
-                        reply_message(
-                            reply_token,
-                            "您尚未綁定員工身份。\n請輸入：綁定 員工編號 姓名"
-                        )
+                        reply_message(reply_token, "綁定失敗，請稍後再試或聯絡管理員。")
+
+                    continue
+
+                bind_result = check_bind(line_user_id)
+                bind_data = bind_result.get("apps_script_response", {})
+
+                if bind_data.get("status") == "found":
+                    display_name = bind_data.get("display_name", "同仁")
+                    reply_message(
+                        reply_token,
+                        f"{display_name}您好，您目前已綁定成功。\n您剛剛說的是：{user_text}"
+                    )
+                else:
+                    reply_message(
+                        reply_token,
+                        "您尚未綁定員工身份。\n請輸入：綁定 員工編號 姓名"
+                    )
 
     return JSONResponse({"status": "ok"})
