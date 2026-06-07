@@ -13,6 +13,26 @@ load_dotenv()
 
 app = FastAPI()
 
+APPS_SCRIPT_URL = os.getenv("APPS_SCRIPT_URL", "")
+
+@app.get("/debug/apps-script")
+def debug_apps_script():
+    if not APPS_SCRIPT_URL:
+        return {"status": "error", "message": "APPS_SCRIPT_URL not set"}
+
+    try:
+        r = requests.get(APPS_SCRIPT_URL, timeout=20)
+        return {
+            "status": "ok",
+            "apps_script_status_code": r.status_code,
+            "apps_script_response": r.text
+        }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
 LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "")
 LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
 
