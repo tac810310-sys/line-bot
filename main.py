@@ -48,6 +48,11 @@ def debug_apps_script():
 
 @app.get("/debug/check-bind")
 def debug_check_bind(line_user_id: str):
+    result = check_bind(line_user_id)
+    return result
+
+
+def check_bind(line_user_id: str):
     if not APPS_SCRIPT_URL:
         return {"status": "error", "message": "APPS_SCRIPT_URL not set"}
 
@@ -68,7 +73,7 @@ def debug_check_bind(line_user_id: str):
         try:
             response_data = r.json()
         except Exception:
-            response_data = r.text
+            response_data = {"status": "error", "message": r.text}
 
         return {
             "status": "ok",
@@ -129,11 +134,20 @@ async def webhook(request: Request, x_line_signature: str = Header(default="")):
 
     for event in events:
         event_type = event.get("type")
+        source = event.get("source", {})
+        line_user_id = source.get("userId", "")
 
         if event_type == "follow":
             reply_token = event.get("replyToken")
             if reply_token:
-                reply_message(reply_token, "您好，LINE BOT 已建立成功，目前為測試模式。")
+                bind_result = check_bind(line_user_id)
+                bind_data = bind_result.get("apps_script_response", {})
+
+                if bind_data.get("status") == "found":
+                    display_name = bind_data.get("display_name", "同仁")
+                    reply_message(reply_token, f"{display_name}您好，您已完成綁定。")
+                else:
+                    reply_message(reply_token, "您好，您尚未綁定員工身份。請輸入：綁定 員工編號 姓名")
 
         elif event_type == "message":
             message = event.get("message", {})
@@ -142,9 +156,19 @@ async def webhook(request: Request, x_line_signature: str = Header(default="")):
                 user_text = message.get("text", "")
 
                 if reply_token:
-                    reply_message(
-                        reply_token,
-                        f"系統連線成功，目前為測試模式。\n您剛剛說的是：{user_text}"
-                    )
+                    bind_result = check_bind(line_user_id)
+                    bind_data = bind_result.get("apps_script_response", {})
+
+                    if bind_data.get("status") == "found":
+                        display_name = bind_data.get("display_name", "同仁")
+                        reply_message(
+                            reply_token,
+                            f"{display_name}您好，您目前已綁定成功。\n您剛剛說的是：{user_text}"
+                        )
+                    else:
+                        reply_message(
+                            reply_token,
+                            "您尚未綁定員工身份。\n請輸入：綁定 員工編號 姓名"
+                        )
 
     return JSONResponse({"status": "ok"})
